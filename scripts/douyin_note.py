@@ -5,6 +5,8 @@
 流程：解析链接 → 提取正文 → 下载图片 → 保存文案
 """
 
+from __future__ import annotations
+
 import os
 import sys
 import argparse
@@ -114,13 +116,15 @@ def download_images(note_info: dict, output_dir: Path, show_progress: bool = Tru
 
 # ─── 主流程 ─────────────────────────────────────────────────
 
-def process_note(share_link: str, output_dir: str = "./output", show_progress: bool = True) -> dict:
+def process_note(share_link: str, output_dir: str = "./output", show_progress: bool = True,
+                 info: dict | None = None) -> dict:
     """图文帖子完整处理流程"""
     processor = DouyinProcessor()
 
-    # 1. 解析链接
-    stage("1/3", "正在解析抖音分享链接")
-    info = processor.parse_share_url(share_link)
+    # 1. 解析链接（统一入口已解析时直接复用，避免重复启动浏览器）
+    if info is None:
+        stage("1/3", "正在解析抖音分享链接")
+        info = processor.parse_share_url(share_link)
 
     if info.get('type') != 'note':
         raise ValueError(f"链接指向的不是图文帖子（识别为: {info.get('type')}）")

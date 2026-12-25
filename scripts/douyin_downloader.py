@@ -10,6 +10,8 @@
 视频帖子和图文帖子的业务逻辑分别由 douyin_video.py 和 douyin_note.py 实现。
 """
 
+from __future__ import annotations
+
 import os
 import re
 import sys
@@ -40,6 +42,10 @@ except ImportError:
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
     'Referer': 'https://www.douyin.com/',
+}
+
+MOBILE_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
 }
 
 CONFIG_DIR_NAME = ".douyin-video"
@@ -103,12 +109,37 @@ class DouyinProcessor:
     """
 
     def parse_share_url(self, share_text: str) -> dict:
-        """从分享文本中提取内容信息并识别类型"""
+        """从分享文本中提取内容信息并识别类型。
+
+        解析策略：优先走轻量移动端分享页（手机端 UA，免开浏览器、约 0.5 秒）；
+        失败或关键字段缺失时自动回退至 Playwright 拦截 + __pace_f SSR 解析。
+        """
         urls = re.findall(r'http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\(\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+', share_text)
         if not urls:
             raise ValueError("未找到有效的分享链接")
         share_url = urls[0]
+
+        # 优先：移动端分享页 _ROUTER_DATA 解析（最快，免启动浏览器）
+        try:
+            info = self._parse_legacy(share_url)
+            if self._is_valid_info(info):
+                return info
+        except Exception:
+            pass
+
+        # 回退：Playwright 无头浏览器拦截 + __pace_f SSR 解析
         return self._parse_with_playwright(share_url)
+
+    @staticmethod
+    def _is_valid_info(info: Optional[dict]) -> bool:
+        """校验解析结果是否包含足够的核心字段"""
+        if not isinstance(info, dict) or not info.get("video_id"):
+            return False
+        if info.get("type") == "video":
+            return bool(info.get("url"))
+        if info.get("type") == "note":
+            return bool(info.get("images") or info.get("text_content"))
+        return False
 
     def _parse_with_playwright(self, share_url: str) -> dict:
         """使用 Playwright 打开页面，拦截 API + 从 SSR 数据获取视频/图文信息"""
@@ -250,12 +281,6 @@ class DouyinProcessor:
                     aweme = inner['aweme_list'][0]
                     return self._extract_video_info(aweme, share_url)
 
-        # 旧版回退：_ROUTER_DATA 解析
-        try:
-            return self._parse_legacy(share_url)
-        except Exception:
-            pass
-
         raise ValueError("无法从抖音页面解析视频信息，可能页面结构已变更")
 
     def _extract_video_info(self, aweme: dict, share_url: str) -> dict:
@@ -355,17 +380,17 @@ class DouyinProcessor:
         }
 
     def _parse_legacy(self, share_url: str) -> dict:
-        """旧版解析方式（_ROUTER_DATA），作为回退方案"""
-        share_response = requests.get(share_url, headers=HEADERS, allow_redirects=True)
+        """移动端分享页 _ROUTER_DATA 解析，作为回退方案"""
+        share_response = requests.get(share_url, headers=MOBILE_HEADERS, allow_redirects=True, timeout=15)
         video_id = share_response.url.split("?")[0].strip("/").split("/")[-1]
 
         final_url = share_response.url
         if '/share/note/' in final_url or '/note/' in final_url:
-            page_url = f'https://www.douyin.com/share/note/{video_id}'
+            page_url = f'https://www.iesdouyin.com/share/note/{video_id}/'
         else:
-            page_url = f'https://www.douyin.com/share/video/{video_id}'
+            page_url = f'https://www.iesdouyin.com/share/video/{video_id}/'
 
-        response = requests.get(page_url, headers=HEADERS)
+        response = requests.get(page_url, headers=MOBILE_HEADERS, timeout=15)
         response.raise_for_status()
 
         pattern = re.compile(
@@ -388,29 +413,50 @@ class DouyinProcessor:
             raise Exception("无法从JSON中解析视频或图集信息")
 
         data = original_video_info["item_list"][0]
+        author_name = (data.get("author") or {}).get("nickname", "未知作者")
+        create_time = data.get("create_time", 0)
+        statistics = data.get("statistics") or {}
+        stats = {
+            'digg_count': statistics.get('digg_count', 0),
+            'collect_count': statistics.get('collect_count', 0),
+            'share_count': statistics.get('share_count', 0),
+            'comment_count': statistics.get('comment_count', 0),
+        }
 
         if "images" in data and data["images"]:
             images = data.get("images", [])
             image_urls = [img.get("url_list", [])[0] for img in images if img.get("url_list")]
-            desc = data.get("desc", "").strip() or f"douyin_note_{video_id}"
-            desc = re.sub(r'[\\/:*?"<>|]', '_', desc)
+            raw_desc = data.get("desc", "")
+            desc = re.sub(r'[\\/:*?"<>|\n\r]+', ' ', raw_desc).strip()[:200] or f"douyin_note_{video_id}"
             return {
                 "url": None,
                 "title": desc,
                 "video_id": video_id,
                 "type": "note",
+                "duration": 0,
+                "author": author_name,
+                "create_time": create_time,
+                "statistics": stats,
                 "images": image_urls,
-                "text_content": data.get("desc", ""),
+                "text_content": raw_desc,
             }
         elif "video" in data and "play_addr" in data.get("video", {}):
-            video_url = data["video"]["play_addr"]["url_list"][0].replace("playwm", "play")
-            desc = data.get("desc", "").strip() or f"douyin_{video_id}"
-            desc = re.sub(r'[\\/:*?"<>|]', '_', desc)
+            video_data = data["video"]
+            video_url = video_data["play_addr"]["url_list"][0].replace("playwm", "play")
+            duration = video_data.get("duration", 0)
+            if duration > 10000:
+                duration = int(duration / 1000)
+            raw_desc = data.get("desc", "")
+            desc = re.sub(r'[\\/:*?"<>|\n\r]+', ' ', raw_desc).strip()[:100] or f"douyin_{video_id}"
             return {
                 "url": video_url,
                 "title": desc,
                 "video_id": video_id,
-                "type": "video"
+                "type": "video",
+                "duration": duration,
+                "author": author_name,
+                "create_time": create_time,
+                "statistics": stats,
             }
         else:
             raise Exception("无法识别的帖子类型：既不是视频也不是图文")
@@ -424,16 +470,16 @@ def get_video_info(share_link: str) -> dict:
 
 # ─── 命令行入口 ───────────────────────────────────────────────
 
-def _process_video_link(link: str, output_dir: str, save_video: bool, show_progress: bool) -> dict:
+def _process_video_link(link: str, output_dir: str, save_video: bool, show_progress: bool, info: Optional[dict] = None) -> dict:
     """延迟导入，避免循环依赖"""
     from douyin_video import process_video
-    return process_video(share_link=link, output_dir=output_dir, save_video=save_video, show_progress=show_progress)
+    return process_video(share_link=link, output_dir=output_dir, save_video=save_video, show_progress=show_progress, info=info)
 
 
-def _process_note_link(link: str, output_dir: str, show_progress: bool) -> dict:
+def _process_note_link(link: str, output_dir: str, show_progress: bool, info: Optional[dict] = None) -> dict:
     """延迟导入，避免循环依赖"""
     from douyin_note import process_note
-    return process_note(share_link=link, output_dir=output_dir, show_progress=show_progress)
+    return process_note(share_link=link, output_dir=output_dir, show_progress=show_progress, info=info)
 
 
 def main():
@@ -501,7 +547,7 @@ def main():
     # 步骤 2：根据类型分发到对应处理管线
     if content_type == "video":
         stage("2/2", "检测到视频帖子，开始提取文案")
-        result = _process_video_link(link=args.link, output_dir=args.output, save_video=args.save_video, show_progress=show_progress)
+        result = _process_video_link(link=args.link, output_dir=args.output, save_video=args.save_video, show_progress=show_progress, info=info)
         if show_progress:
             print(f"\n{'=' * 50}")
             print(f"提取完成!")
@@ -515,7 +561,7 @@ def main():
 
     elif content_type == "note":
         stage("2/2", "检测到图文帖子，开始提取正文和图片")
-        result = _process_note_link(link=args.link, output_dir=args.output, show_progress=show_progress)
+        result = _process_note_link(link=args.link, output_dir=args.output, show_progress=show_progress, info=info)
         if show_progress:
             print(f"\n{'=' * 50}")
             print(f"提取完成!")

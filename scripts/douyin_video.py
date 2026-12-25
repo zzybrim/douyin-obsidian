@@ -6,6 +6,8 @@
 全流程在单个脚本内完成，不依赖 ocr_subtitles.py。
 """
 
+from __future__ import annotations
+
 import os
 import sys
 import re
@@ -554,13 +556,14 @@ def cleanup_files(*file_paths: Path):
 # ─── 主流程 ─────────────────────────────────────────────────
 
 def process_video(share_link: str, api_key: str = "", output_dir: str = "./output",
-                  save_video: bool = False, show_progress: bool = True) -> dict:
+                  save_video: bool = False, show_progress: bool = True, info: dict | None = None) -> dict:
     """视频帖子完整处理流程"""
     processor = DouyinProcessor()
 
-    # 1. 解析链接
-    stage("1/5", "正在解析抖音分享链接")
-    info = processor.parse_share_url(share_link)
+    # 1. 解析链接（统一入口已解析时直接复用，避免重复启动浏览器）
+    if info is None:
+        stage("1/5", "正在解析抖音分享链接")
+        info = processor.parse_share_url(share_link)
 
     if info.get('type') != 'video':
         raise ValueError(f"链接指向的不是视频帖子（识别为: {info.get('type')}）")

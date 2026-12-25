@@ -127,20 +127,15 @@ python scripts/douyin_downloader.py --link "抖音分享链接" --action info
 ### 视频帖子处理流程
 
 ```
-分享链接 → Playwright 拦截 aweme/detail API → 提取无水印视频地址 → 下载视频 → 提取音频 → 语音识别 → 文案提取 → 结构化 Markdown 笔记
+分享链接 → 移动端分享页（手机端 UA，免开浏览器）→ 提取无水印视频地址 → 下载视频 → 检测内嵌字幕 / 语音识别 → 结构化 Markdown 笔记
 ```
 
-四层数据源回退策略：
+四层数据源回退策略（速度优先，失败自动降级）：
 
-**图文帖子**先尝试从页面 SSR 注入数据 `self.__pace_f` 提取正文和图片（首选），再走以下 API 回退：
-1. 桌面端 `aweme/v1/web/aweme/detail/` API（首选）
-2. 移动端 `aweme/v2/aweme/post/` API（回退）
-3. 页面 `_ROUTER_DATA` 解析（最终回退）
-
-**视频帖子**使用以下三层回退：
-1. 桌面端 `aweme/v1/web/aweme/detail/` API（首选）
-2. 移动端 `aweme/v2/aweme/post/` API（回退）
-3. 页面 `_ROUTER_DATA` 解析（最终回退）
+1. **首选（最快）**：移动端分享页 `www.iesdouyin.com`（手机端 UA 解析 `_ROUTER_DATA`，免启动浏览器、约 0.5 秒）
+2. **回退一（图文优先）**：Playwright 读取页面 SSR 注入数据 `self.__pace_f`
+3. **回退二**：Playwright 拦截桌面端 `aweme/v1/web/aweme/detail/` API
+4. **回退三**：Playwright 拦截移动端 `aweme/v2/aweme/post/` API
 
 需要 API Key，输出：
 - `transcript.md`（包含逐字稿）
@@ -265,7 +260,7 @@ else:
 
 - **API Key 存储**：仅保存在用户本地 `~/.douyin-video/config.json`，不会被上传或同步
 - **密钥传输**：仅通过 HTTPS `Authorization: Bearer` 头发送给硅基流动 API，不写入任何日志
-- **外发域名**：仅 `api.siliconflow.cn`（语音识别）和抖音 CDN 域名（视频下载）
+- **外发域名**：仅 `api.siliconflow.cn`（语音识别）、`www.iesdouyin.com`（移动端分享页解析）和抖音 CDN 域名（视频/图片下载）
 - **subprocess 用途说明**：`subprocess` 仅用于调用 ffmpeg 视频处理和 pip / Playwright 依赖安装，参数均为硬编码，不存在命令注入风险。脚本不包含 `socket` / `pickle` / `eval` / `exec` 等调用
 - **图文帖子**：不涉及任何 API 调用，仅从抖音页面提取公开数据
 - **Playwright 数据**：仅用于拦截抖音公开 API 响应，不上传任何数据

@@ -429,22 +429,16 @@ tags: [...]
 
 ## 技术原理
 
-### 新版：Playwright + 桌面端 API
+### 策略总览：移动端优先 + Playwright 三层回退
 
-抖音在 2025-2026 年期间更新了页面结构，原来的 `_ROUTER_DATA` → `videoInfoRes` 数据源已失效。新版脚本采用以下策略：
+1. **首选：移动端分享页（手机端 UA）**
+   - 直接请求 `www.iesdouyin.com/share/{video|note}/{id}/` 并解析页面 `window._ROUTER_DATA`，无需启动无头浏览器，通常约 0.5 秒即可返回结果，同时提取作者、时长与互动数据。
+2. **回退：Playwright 无头浏览器**（当移动端页面解析失败或字段缺失时自动启用）
+   - **图文优先层**：从页面 SSR 注入数据 `self.__pace_f` 提取正文和图片
+   - **桌面端 API**：拦截 `aweme/v1/web/aweme/detail/` API 的 JSON 响应
+   - **移动端 API**：拦截 `aweme/aweme/post` 相关响应作为兜底
 
-1. **Playwright 无头浏览器**：模拟桌面端 Chrome 访问分享链接
-2. **API 拦截**：在页面渲染过程中拦截 `aweme/v1/web/aweme/detail/` API 的 JSON 响应
-3. **直接下载**：从 API 响应中提取 `play_addr.url_list` 中的无水印视频地址
-4. **四层回退**：
-   - **图文帖子优先层**：从页面 SSR 注入数据 `self.__pace_f` 提取正文和图片（图文帖子专属，无需 API 调用）
-   - 第一层：桌面端 `aweme/detail` API
-   - 第二层：移动端 `aweme/post` API
-   - 第三层：旧版 `_ROUTER_DATA` 解析（兼容）
-
-### 旧版：_ROUTER_DATA 页面解析
-
-通过解析分享页 HTML 中的 `window._ROUTER_DATA` JavaScript 变量获取视频信息。作为四层回退的最后一道保障。
+统一入口 `douyin_downloader.py` 在步骤 1 完成解析后，会将 `info` 直接传递给 `douyin_video.py` / `douyin_note.py` 复用，避免重复解析。
 
 ## 常见问题
 
@@ -488,7 +482,7 @@ tags: [...]
 
 - **API Key 存储**：仅保存在用户本地 `~/.douyin-video/config.json`，不会被上传或同步
 - **密钥传输**：仅通过 HTTPS `Authorization: Bearer` 头发送给硅基流动 API，不写入任何日志
-- **外发域名**：仅 `api.siliconflow.cn`（语音识别）和抖音 CDN 域名（视频下载）
+- **外发域名**：仅 `api.siliconflow.cn`（语音识别）、`www.iesdouyin.com`（移动端分享页解析）和抖音 CDN 域名（视频/图片下载）
 - **subprocess 用途说明**：`subprocess` 仅用于调用 ffmpeg / ffprobe 处理音视频，参数均为硬编码，不存在命令注入风险。脚本不包含 `socket` / `pickle` / `eval` / `exec` 等调用
 - **图文帖子**：不涉及任何 API 调用，仅从抖音页面提取公开数据
 - **Playwright 数据**：仅用于拦截抖音公开 API 响应，不上传任何数据
