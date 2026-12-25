@@ -94,7 +94,7 @@ python scripts/setup.py --check
 python scripts/setup.py
 ```
 
-该脚本仅依赖 Python 标准库，会自动完成：环境体检（Python 版本 / pip 或 uv / 依赖包 / FFmpeg / Chromium / API Key 状态）→ 仅批量补装缺失项（支持 Windows / macOS / Linux，pip / uv，国内镜像失败自动回退）→ 安装后复检。Playwright Chromium 下载期间会实时输出进度。
+该脚本面向 Windows 且仅依赖 Python 标准库，会自动完成：环境体检（Python 版本 / pip 或 uv / 依赖包 / FFmpeg / FFprobe / Chromium / API Key 状态）→ 仅批量补装缺失项（国内源优先：清华 PyPI 镜像 + 阿里 npmmirror Playwright 镜像首选；FFmpeg 优先通过 `winget` 自动配齐 `ffmpeg + ffprobe`，90 秒超时或失败自动回退清华源 `imageio-ffmpeg`）→ 安装后复检。Playwright Chromium 下载期间会实时输出进度。
 
 ### 手动安装
 

@@ -103,11 +103,12 @@ def _run(command: list[str], check: bool = True) -> subprocess.CompletedProcess[
 def _resolve_bin(name: str) -> str:
     """解析 ffmpeg / ffprobe 二进制路径。
 
-    四级查找：
+    五级查找：
       1. PATH（shutil.which）
       2. 当前 Python 环境目录（sys.executable 同目录及 sys.prefix/Scripts 或 bin）
-      3. ffmpeg-python 记录的默认路径
-      4. 与另一个二进制同级的目录（二者通常一起安装）
+      3. Windows WinGet 安装目录（安装 Gyan.FFmpeg 后无需重启终端）
+      4. ffmpeg-python 记录的默认路径
+      5. 与另一个二进制同级的目录（二者通常一起安装）
     """
     suffixes = (".exe", "") if os.name == "nt" else ("",)
 
@@ -124,7 +125,22 @@ def _resolve_bin(name: str) -> str:
             if candidate.is_file():
                 return str(candidate)
 
-    # 3. ffmpeg-python 记录的默认路径
+    # 3. Windows WinGet 安装目录
+    if os.name == "nt":
+        local_app_data = os.getenv("LOCALAPPDATA")
+        if local_app_data:
+            winget_root = Path(local_app_data) / "Microsoft" / "WinGet"
+            link_candidate = winget_root / "Links" / f"{name}.exe"
+            if link_candidate.is_file():
+                return str(link_candidate)
+            packages_dir = winget_root / "Packages"
+            if packages_dir.is_dir():
+                for pattern in (f"Gyan.FFmpeg*/*/bin/{name}.exe", f"Gyan.FFmpeg*/**/bin/{name}.exe"):
+                    for match in sorted(packages_dir.glob(pattern)):
+                        if match.is_file():
+                            return str(match)
+
+    # 4. ffmpeg-python 记录的默认路径
     try:
         from ffmpeg._run import DEFAULT_FFMPEG_PATH, DEFAULT_FFPROBE_PATH
         candidate = DEFAULT_FFPROBE_PATH if name == "ffprobe" else DEFAULT_FFMPEG_PATH
@@ -133,7 +149,7 @@ def _resolve_bin(name: str) -> str:
     except Exception:
         pass
 
-    # 4. 与另一个二进制同级目录
+    # 5. 与另一个二进制同级目录
     sibling = "ffmpeg" if name == "ffprobe" else "ffprobe"
     sibling_path = shutil.which(sibling)
     if sibling_path:

@@ -39,7 +39,7 @@
 
 1. 克隆仓库到当前 Agent 的 skills 目录（例如 Claude Code 为 `~/.claude/skills/douyin-obsidian`）。
 2. 选用电脑上可用的 Python 3.8+ 环境（优先避开 Windows 应用商店空壳 `python`）。
-3. 运行 `python scripts/setup.py`（仅依赖标准库；会**先体检，缺啥补啥**，已装项自动跳过；支持 Windows / macOS / Linux、pip / uv 以及清华 / Playwright 国内镜像回退）。
+3. 运行 `python scripts/setup.py`（面向 Windows、仅依赖标准库；会**先体检，缺啥补啥**，已装项自动跳过；国内源优先——清华 PyPI 镜像 + 阿里 npmmirror Playwright 镜像首选；FFmpeg 优先通过 `winget` 自动配齐 `ffmpeg + ffprobe`，90 秒超时或失败自动回退清华源 `imageio-ffmpeg`）。
 4. 运行 `python scripts/douyin_downloader.py --help` 验收；图文帖子立即可用，视频帖子首次使用时再引导用户配置免费硅基流动 API Key。
 
 ### 方式二：手动安装

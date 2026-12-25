@@ -3,10 +3,10 @@
 douyin-obsidian skill 环境检测与按需安装脚本
 
 设计目标：
-  1. 先全面检测当前电脑环境，已安装项直接跳过，缺什么补什么
-  2. 仅依赖 Python 标准库，全新电脑无第三方包也能直接运行
-  3. 跨平台支持 Windows / macOS / Linux，兼容全局 Python、venv 与 uv 环境
-  4. 国内镜像失败自动回退，Playwright 浏览器下载实时显示进度
+  1. 面向 Windows：先全面检测当前电脑环境，已安装项直接跳过，缺什么补什么
+  2. 国内网络优先：PyPI 清华镜像首选、Playwright 阿里 npmmirror 镜像首选
+  3. 完整版 FFmpeg：优先通过 winget 安装 Gyan.FFmpeg（含 ffmpeg + ffprobe，90s 超时自动回退清华源 imageio-ffmpeg）
+  4. 仅依赖 Python 标准库，全新电脑无第三方包也能直接运行
 
 使用方法：
   python scripts/setup.py --check   # 仅检测环境并打印缺项报告，不安装
@@ -37,30 +37,49 @@ REQUIRED_PACKAGES = [
 ]
 PIP_INDEX_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
 PLAYWRIGHT_MIRROR_HOST = "https://npmmirror.com/mirrors/playwright"
+WINGET_FFMPEG_ID = "Gyan.FFmpeg"
+WINGET_TIMEOUT_SEC = 90
 
 
 def _bin_dir() -> Path:
-    """当前 Python 环境的可执行文件目录（兼容 venv / uv / 全局 Python）"""
-    return Path(sys.prefix) / ("Scripts" if os.name == "nt" else "bin")
+    """当前 Python 环境的 Scripts 目录（兼容 venv / uv / 全局 Python）"""
+    return Path(sys.prefix) / "Scripts"
 
 
-def _bin_suffixes() -> tuple:
-    return (".exe", "") if os.name == "nt" else ("",)
+def _find_winget_bin(name: str) -> Optional[str]:
+    """在 WinGet 安装目录中查找 ffmpeg.exe / ffprobe.exe（安装后无需重启终端）"""
+    local_app_data = os.getenv("LOCALAPPDATA")
+    if not local_app_data:
+        return None
+    winget_root = Path(local_app_data) / "Microsoft" / "WinGet"
+
+    link_candidate = winget_root / "Links" / f"{name}.exe"
+    if link_candidate.is_file():
+        return str(link_candidate)
+
+    packages_dir = winget_root / "Packages"
+    if packages_dir.is_dir():
+        for match in sorted(packages_dir.glob(f"Gyan.FFmpeg*/*/bin/{name}.exe")):
+            if match.is_file():
+                return str(match)
+        for match in sorted(packages_dir.glob(f"Gyan.FFmpeg*/**/bin/{name}.exe")):
+            if match.is_file():
+                return str(match)
+    return None
 
 
 def _find_bin(name: str) -> Optional[str]:
-    """跨平台查找外部命令路径（PATH → Python 同目录 → sys.prefix/Scripts 或 bin）"""
+    """查找外部命令路径（PATH → Python 同目录 → sys.prefix/Scripts → WinGet 目录）"""
     found = shutil.which(name)
     if found:
         return found
 
-    search_dirs = [Path(sys.executable).parent, _bin_dir()]
-    for directory in search_dirs:
-        for suffix in _bin_suffixes():
-            candidate = directory / f"{name}{suffix}"
-            if candidate.is_file():
-                return str(candidate)
-    return None
+    for directory in (Path(sys.executable).parent, _bin_dir()):
+        candidate = directory / f"{name}.exe"
+        if candidate.is_file():
+            return str(candidate)
+
+    return _find_winget_bin(name)
 
 
 def _detect_installer() -> Optional[str]:
@@ -262,17 +281,69 @@ def _run_pkg_uninstall(package: str, installer: str) -> None:
 
 
 def install_ffmpeg_if_needed(env: dict) -> bool:
-    """缺失 FFmpeg 时通过 imageio-ffmpeg 跨平台补装（已有则直接跳过）"""
-    print("\n=== FFmpeg ===")
-    if env["ffmpeg_path"]:
-        print(f"[SKIP] 已存在: {env['ffmpeg_path']}")
+    """Windows FFmpeg + FFprobe 两级防卡死安装：
+    1. 优先尝试 winget 安装完整版 Gyan.FFmpeg（同时配齐 ffmpeg + ffprobe，90s 超时防卡死）
+    2. winget 不可用或超时失败时，回退清华源 imageio-ffmpeg 补装 ffmpeg.exe
+    """
+    print("\n=== FFmpeg / FFprobe ===")
+    if env["ffmpeg_path"] and env["ffprobe_path"]:
+        print(f"[SKIP] ffmpeg 已存在: {env['ffmpeg_path']}")
+        print(f"[SKIP] ffprobe 已存在: {env['ffprobe_path']}")
         return True
 
+    had_ffmpeg = bool(env["ffmpeg_path"])
+
+    # 第一级：尝试 winget 安装完整版 Gyan.FFmpeg（含 ffmpeg.exe + ffprobe.exe）
+    winget_bin = shutil.which("winget")
+    if winget_bin:
+        print(
+            f"[RUN] 优先尝试通过 winget 安装完整版 {WINGET_FFMPEG_ID}"
+            f"（含 ffmpeg + ffprobe，最多等待 {WINGET_TIMEOUT_SEC} 秒）..."
+        )
+        try:
+            subprocess.run(
+                [
+                    winget_bin,
+                    "install",
+                    "-e",
+                    "--id",
+                    WINGET_FFMPEG_ID,
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                ],
+                timeout=WINGET_TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"[WARN] winget 安装超过 {WINGET_TIMEOUT_SEC} 秒未完成，自动回退国内清华源...")
+        except Exception as exc:
+            print(f"[WARN] winget 调用异常 ({exc})，自动回退国内清华源...")
+
+        ffmpeg_now = _find_bin("ffmpeg")
+        ffprobe_now = _find_bin("ffprobe")
+        if ffmpeg_now:
+            print(f"[OK] FFmpeg 已就绪: {ffmpeg_now}")
+            if ffprobe_now:
+                print(f"[OK] FFprobe 已就绪: {ffprobe_now}")
+                return True
+            if had_ffmpeg:
+                print("[INFO] 保留现有 FFmpeg（可选的 ffprobe 未能通过 winget 补装，不影响核心使用）")
+                return True
+            print("[INFO] 未检测到 ffprobe，视频将直接走语音识别，不影响正常使用")
+            return True
+    else:
+        print("[INFO] 当前系统未检测到 winget，将直接使用清华源 imageio-ffmpeg 安装")
+
+    if had_ffmpeg:
+        print(f"[INFO] 保留现有 FFmpeg: {env['ffmpeg_path']}（可选的 ffprobe 暂未安装，不影响核心使用）")
+        return True
+
+    # 第二级：回退清华源 imageio-ffmpeg 保底安装 ffmpeg.exe
     installer = env["installer"]
     if not installer:
-        print("[FAIL] 缺少 pip 或 uv，无法自动安装 FFmpeg")
+        print("[FAIL] 缺少 pip 或 uv，无法回退安装 FFmpeg")
         return False
 
+    print("[RUN] 回退清华源安装 imageio-ffmpeg（提取 ffmpeg.exe）...")
     if not _run_pkg_install(["imageio-ffmpeg"], installer):
         return False
 
@@ -290,53 +361,55 @@ def install_ffmpeg_if_needed(env: dict) -> bool:
 
     target_dir = _bin_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
-    ffmpeg_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
-    target_ffmpeg = target_dir / ffmpeg_name
+    target_ffmpeg = target_dir / "ffmpeg.exe"
     shutil.copy2(src_ffmpeg, target_ffmpeg)
-    if os.name != "nt":
-        target_ffmpeg.chmod(target_ffmpeg.stat().st_mode | 0o755)
-    print(f"[OK] FFmpeg 已安装到: {target_ffmpeg}")
+    print(f"[OK] FFmpeg 已保底安装到: {target_ffmpeg}")
 
-    # 顺手检查同目录下是否自带 ffprobe（通常 imageio-ffmpeg 不含 ffprobe，缺失仅提示不报错）
-    ffprobe_candidates = sorted(src_ffmpeg.parent.glob("ffprobe*"))
+    ffprobe_candidates = sorted(src_ffmpeg.parent.glob("ffprobe*.exe"))
     if ffprobe_candidates:
-        ffprobe_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
-        target_ffprobe = target_dir / ffprobe_name
+        target_ffprobe = target_dir / "ffprobe.exe"
         shutil.copy2(ffprobe_candidates[0], target_ffprobe)
-        if os.name != "nt":
-            target_ffprobe.chmod(target_ffprobe.stat().st_mode | 0o755)
         print(f"[OK] FFprobe 已安装到: {target_ffprobe}")
     else:
-        print("[INFO] imageio-ffmpeg 不含 ffprobe，已跳过（不影响使用，仅跳过内嵌字幕检测）")
+        print("[INFO] imageio-ffmpeg 不含 ffprobe.exe（不影响正常使用，仅跳过内嵌字幕检测）")
 
     _run_pkg_uninstall("imageio-ffmpeg", installer)
     return True
 
 
 def install_chromium_if_needed(env: dict) -> bool:
-    """缺失 Playwright Chromium 时实时输出进度下载（失败自动切国内镜像重试）"""
+    """缺失 Playwright Chromium 时优先使用阿里 npmmirror 国内镜像下载（失败回退官方源）"""
     print("\n=== Playwright Chromium ===")
     if env["chromium_path"]:
         print(f"[SKIP] 已存在: {env['chromium_path']}")
         return True
 
     cmd = [sys.executable, "-m", "playwright", "install", "chromium"]
-    print("[RUN] 正在下载 Chromium 浏览器（约 300MB，以下实时显示进度）...")
-    res = subprocess.run(cmd)
-    if res.returncode == 0:
-        print("[OK] Playwright Chromium 安装完成")
-        return True
 
+    # 若用户已显式指定镜像环境变量，直接尊重用户设置
     if os.getenv("PLAYWRIGHT_DOWNLOAD_HOST"):
+        print(f"[RUN] 使用指定镜像下载 Chromium（{os.getenv('PLAYWRIGHT_DOWNLOAD_HOST')}）...")
+        res = subprocess.run(cmd)
+        if res.returncode == 0:
+            print("[OK] Playwright Chromium 安装完成")
+            return True
         print("[FAIL] Playwright Chromium 安装失败")
         return False
 
-    print(f"\n[WARN] 默认源下载失败，切换国内镜像重试 ({PLAYWRIGHT_MIRROR_HOST})...")
+    # 首选阿里 npmmirror 国内镜像（约 300MB，实时输出进度）
+    print(f"[RUN] 优先使用国内镜像下载 Chromium（{PLAYWRIGHT_MIRROR_HOST}，实时显示进度）...")
     mirror_env = os.environ.copy()
     mirror_env["PLAYWRIGHT_DOWNLOAD_HOST"] = PLAYWRIGHT_MIRROR_HOST
     res_mirror = subprocess.run(cmd, env=mirror_env)
     if res_mirror.returncode == 0:
         print("[OK] Playwright Chromium 安装完成（国内镜像）")
+        return True
+
+    # 回退官方源重试
+    print("\n[WARN] 国内镜像下载失败，回退官方源重试...")
+    res_official = subprocess.run(cmd)
+    if res_official.returncode == 0:
+        print("[OK] Playwright Chromium 安装完成（官方源）")
         return True
 
     print("[FAIL] Playwright Chromium 安装失败，请检查网络或手动执行: playwright install chromium")
@@ -373,6 +446,10 @@ def main() -> None:
     if args.check:
         sys.exit(0 if not env["missing_required"] else 1)
 
+    if os.name != "nt":
+        print("\n[INFO] 本自动安装脚本面向 Windows，当前系统请手动安装依赖与 FFmpeg。")
+        sys.exit(1)
+
     if not env["python_ok"]:
         print(
             f"\n[ERROR] 需要 Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+，"
@@ -382,7 +459,11 @@ def main() -> None:
 
     if not env["missing_required"]:
         print("\n" + "=" * 56)
-        print("[SUCCESS] 所有必备环境已就绪，无需重复安装！")
+        if env["ffprobe_path"]:
+            print("[SUCCESS] 所有必备环境与 ffprobe 均已就绪，无需重复安装！")
+        else:
+            print("[SUCCESS] 所有必备环境已就绪，无需重复安装！")
+            print(f"[INFO] 如需补齐可选的 ffprobe，可运行: winget install -e --id {WINGET_FFMPEG_ID}")
         print("=" * 56)
         if not env["has_api_key"]:
             prompt_api_key_setup()
