@@ -103,21 +103,28 @@ def _run(command: list[str], check: bool = True) -> subprocess.CompletedProcess[
 def _resolve_bin(name: str) -> str:
     """解析 ffmpeg / ffprobe 二进制路径。
 
-    三级查找：
+    四级查找：
       1. PATH（shutil.which）
-      2. ffmpeg-python 记录的默认路径
-      3. 与另一个二进制同级的目录（二者通常一起安装）
-
-    修复：此前 ffprobe 有自动定位逻辑（_probe_media 内），而 ffmpeg 在
-    _extract_embedded_subtitles 调用处被硬编码为裸名 "ffmpeg"，
-    导致未加入 PATH 的环境下字幕提取必然失败，且两处行为不一致。
+      2. 当前 Python 环境目录（sys.executable 同目录及 sys.prefix/Scripts 或 bin）
+      3. ffmpeg-python 记录的默认路径
+      4. 与另一个二进制同级的目录（二者通常一起安装）
     """
+    suffixes = (".exe", "") if os.name == "nt" else ("",)
+
     # 1. PATH
     found = shutil.which(name)
     if found:
         return found
 
-    # 2. ffmpeg-python 记录的默认路径
+    # 2. 当前 Python 环境目录（兼容未加入系统 PATH 的 venv / uv / 全局环境）
+    env_bin_dir = Path(sys.prefix) / ("Scripts" if os.name == "nt" else "bin")
+    for directory in (Path(sys.executable).parent, env_bin_dir):
+        for suffix in suffixes:
+            candidate = directory / f"{name}{suffix}"
+            if candidate.is_file():
+                return str(candidate)
+
+    # 3. ffmpeg-python 记录的默认路径
     try:
         from ffmpeg._run import DEFAULT_FFMPEG_PATH, DEFAULT_FFPROBE_PATH
         candidate = DEFAULT_FFPROBE_PATH if name == "ffprobe" else DEFAULT_FFMPEG_PATH
@@ -126,11 +133,11 @@ def _resolve_bin(name: str) -> str:
     except Exception:
         pass
 
-    # 3. 与另一个二进制同级目录
+    # 4. 与另一个二进制同级目录
     sibling = "ffmpeg" if name == "ffprobe" else "ffprobe"
     sibling_path = shutil.which(sibling)
     if sibling_path:
-        for suffix in (".exe", ""):
+        for suffix in suffixes:
             candidate = Path(sibling_path).parent / f"{name}{suffix}"
             if candidate.is_file():
                 return str(candidate)
@@ -198,8 +205,18 @@ def _probe_media(video: Path, ffprobe: str, show_progress: bool = True) -> dict[
             "height": int(video_stream.get("height") or 0),
             "subtitle_streams": subtitle_streams,
         }
-    # ffprobe 不可用时 OpenCV 回退（无字幕检测能力）
-    import cv2  # type: ignore
+    # ffprobe 不可用时尝试 OpenCV 回退；未装 cv2 则优雅跳过内嵌字幕检测
+    try:
+        import cv2  # type: ignore
+    except ImportError:
+        if show_progress:
+            print("  未检测到 ffprobe，跳过内嵌字幕检测，将直接走语音识别")
+        return {
+            "duration": 0.0,
+            "width": 0,
+            "height": 0,
+            "subtitle_streams": [],
+        }
     cap = cv2.VideoCapture(str(video))
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
@@ -390,7 +407,7 @@ def extract_audio(video_path: Path, show_progress: bool = True) -> Path:
                 ac=AUDIO_CHANNELS,
                 **{'b:a': AUDIO_BITRATE},
             )
-            .run(capture_stdout=True, capture_stderr=True, overwrite_output=True)
+            .run(cmd=_resolve_bin("ffmpeg"), capture_stdout=True, capture_stderr=True, overwrite_output=True)
         )
         if show_progress:
             size_mb = audio_path.stat().st_size / 1024 / 1024
@@ -432,7 +449,7 @@ def split_audio(audio_path: Path, chunk_seconds: int = MAX_CHUNK_SECONDS,
             acodec='copy',
             reset_timestamps=1,
         )
-        .run(capture_stdout=True, capture_stderr=True, overwrite_output=True)
+        .run(cmd=_resolve_bin("ffmpeg"), capture_stdout=True, capture_stderr=True, overwrite_output=True)
     )
 
     chunks = sorted(chunk_dir.glob("chunk_*.mp3"))

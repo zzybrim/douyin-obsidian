@@ -16,7 +16,8 @@
 - **可观测性**：新增 `stage()` 阶段里程碑输出（视频 5 阶段 / 图文 3 阶段），不受 `--quiet` 抑制，避免长任务期间黑屏无反馈。
 - **音频优化**：`extract_audio` 降采样为 16kHz / 单声道 / 32kbps（体积大幅下降）；超过 480s 或 20MB 时自动分段转写并合并结果。
 - **网络健壮性**：所有 `requests` 调用均补齐超时参数；引入 `requests.Session` 指数退避重试 3 次（覆盖 429/500/502/503/504，并显式允许 `POST` 重试）。
-- **FFmpeg / FFprobe 路径定位**：新增 `_resolve_bin()` 三级查找（PATH → `ffmpeg-python` 默认路径 → 同级目录）；`setup.py` 保留 `sys.prefix` 兼容全局 Python、`venv` 与 `uv` 虚拟环境，自动拷贝 `ffprobe.exe`，并支持清华镜像失败后回退官方源。
+- **FFmpeg / FFprobe 路径定位**：新增 `_resolve_bin()` 多级查找（PATH → 当前 Python 环境目录 → `ffmpeg-python` 默认路径 → 同级目录），并在 `extract_audio` / `split_audio` 中显式传入解析后的 `ffmpeg` 路径，兼容未加入系统 `PATH` 的环境；未安装 `ffprobe` 时优雅跳过内嵌字幕检测并直接走语音识别，不再因缺少 OpenCV 崩溃。
+- **按需自动安装器**：重写 `scripts/setup.py`（仅依赖标准库），支持 `--check` 仅体检与默认「先检测、缺啥补啥」增量安装；跨平台兼容 Windows / macOS / Linux 及 `pip` / `uv`，支持清华 PyPI 镜像与 Playwright 国内镜像回退，Chromium 下载实时输出进度。
 - **文档与提示词**：`SKILL.md` 新增 ASR 同音错字纠错规则（仅修错字不改写，存疑标 `〔?〕`）与阶段里程碑转述要求；保留并整合「回答质量标准」；修正 `README.md` 与 `SKILL.md` 中关于 `subprocess` 的安全说明。
 
 ### 破坏性变更（Breaking Changes）

@@ -87,10 +87,14 @@ python douyin_video.py --setup-key "<用户提供的密钥>"
 ### 一键安装（推荐）
 
 ```bash
+# 可选：仅检测环境并查看缺项报告（不执行安装）
+python scripts/setup.py --check
+
+# 自动先体检，缺什么补什么（已装项直接跳过）
 python scripts/setup.py
 ```
 
-该脚本会自动完成：Python 版本检查 → 安装 pip 依赖（requests, ffmpeg-python, playwright） → 安装 FFmpeg → 安装 Playwright  Chromium 浏览器 → 验证结果。
+该脚本仅依赖 Python 标准库，会自动完成：环境体检（Python 版本 / pip 或 uv / 依赖包 / FFmpeg / Chromium / API Key 状态）→ 仅批量补装缺失项（支持 Windows / macOS / Linux，pip / uv，国内镜像失败自动回退）→ 安装后复检。Playwright Chromium 下载期间会实时输出进度。
 
 ### 手动安装
 

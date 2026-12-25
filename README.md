@@ -29,7 +29,22 @@
 
 ## 快速开始
 
-### 1. 克隆到 Agent Skills 目录
+### 方式一：一句话让 AI Agent 自动安装（推荐）
+
+把下面这句话直接发给你的 AI Agent（Claude Code / Codex / 豆包 / Antigravity 等）：
+
+> 帮我安装 https://github.com/zzybrim/douyin-obsidian 这个 skill：先检测我当前电脑的 Python / 依赖 / FFmpeg / Playwright 环境，缺什么补什么，安装后做一下可用性检查。
+
+**给 AI Agent 的标准安装流程：**
+
+1. 克隆仓库到当前 Agent 的 skills 目录（例如 Claude Code 为 `~/.claude/skills/douyin-obsidian`）。
+2. 选用电脑上可用的 Python 3.8+ 环境（优先避开 Windows 应用商店空壳 `python`）。
+3. 运行 `python scripts/setup.py`（仅依赖标准库；会**先体检，缺啥补啥**，已装项自动跳过；支持 Windows / macOS / Linux、pip / uv 以及清华 / Playwright 国内镜像回退）。
+4. 运行 `python scripts/douyin_downloader.py --help` 验收；图文帖子立即可用，视频帖子首次使用时再引导用户配置免费硅基流动 API Key。
+
+### 方式二：手动安装
+
+#### 1. 克隆到 Agent Skills 目录
 
 ```bash
 # Claude Code
@@ -39,13 +54,17 @@ git clone https://github.com/zzybrim/douyin-obsidian.git ~/.claude/skills/douyin
 git clone https://github.com/zzybrim/douyin-obsidian.git .codex/skills/douyin-obsidian
 ```
 
-### 2. 安装依赖
+#### 2. 先体检，再按需补装依赖
 
 ```bash
+# 仅体检当前环境（不安装）
+python scripts/setup.py --check
+
+# 自动体检，缺什么补什么（已装项自动跳过）
 python scripts/setup.py
 ```
 
-### 3. 配置 API Key（仅视频帖子需要）
+#### 3. 配置 API Key（仅视频帖子需要）
 
 向 Agent 发送抖音视频链接时，如果检测到未配置 API Key，会引导你完成首次配置：
 

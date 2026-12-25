@@ -21,3 +21,4 @@ jobs:
           python scripts/douyin_downloader.py --help > /dev/null
           python scripts/douyin_video.py --help > /dev/null
           python scripts/douyin_note.py --help > /dev/null
+          python scripts/setup.py --help > /dev/null
