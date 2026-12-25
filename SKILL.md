@@ -3,28 +3,44 @@ name: douyin-obsidian
 description: "抖音内容提取与归档工具（视频 + 图文）。从抖音分享链接解析内容：视频帖子支持无水印下载、语音识别提取口播文案；图文帖子提取正文文字、批量下载图片。结构化归档到 Obsidian vault。触发场景：用户说'把这个视频转成文字''扒一下这个帖子''图片里说了什么''帮我保存到笔记''下载这个抖音视频''提取口播''转文字版''整理到知识库''存到 Obsidian''保存到 raw-data''发我文案''整理一下'；用户要求下载抖音无水印视频、保存图文图片、批量整理抖音收藏/喜欢的内容。当用户需要处理抖音链接、提取文案、转录语音、下载视频、下载图片、或批量整理抖音内容到 Obsidian 时使用此 skill。"
 compatibility: 需要 Python 3.8+，需联网访问抖音。视频文案提取需要硅基流动 API
 ---
+
 # 抖音内容提取与归档（视频 + 图文）
 
-从抖音分享链接 → 自动识别内容类型 → 视频帖子走「无水印下载 → 语音识别 → 文案提取」管线，图文帖子走「正文提取 → 图片批量下载」管线 → 结构化 Markdown 归档，一键完成。
+从抖音分享链接 → 自动识别内容类型 → 视频帖子走「Playwright 拦截 API → 无水印下载 → 语音识别 → 文案提取」管线，图文帖子走「正文提取 → 图片批量下载」管线 → 结构化 Markdown 归档，一键完成。
+
+
+
+### 视频字幕处理规则
+
+视频帖子只检测视频中的内嵌文本字幕轨道，不执行画面 OCR，也不会抽帧识别硬字幕。
+
+有内嵌字幕时使用 FFmpeg 提取字幕；没有字幕时直接使用 FFmpeg 提取音频，然后调用硅基流动 SenseVoiceSmall 语音识别。
+
+因此，本 skill 不再调用 PaddleOCR 或 EasyOCR，视频无字幕时仍需要硅基流动 API Key。
 
 ## 前置检查（每次对话必做）
 
-### 步骤 1：解析链接，识别帖子类型
+### 步骤 1：统一入口解析链接，自动识别类型
 
 ```bash
-uv run python .claude/skills/douyin-obsidian/scripts/douyin_pipeline.py --link "抖音分享链接" --action info
+cd scripts
+
+# 自动识别帖子类型，一条命令搞定
+python douyin_downloader.py --link "抖音分享链接" --action info
 ```
 
-返回帖子类型（视频/图文）、ID、标题。**无需 API Key，先解析再决定后续步骤。**
+返回帖子类型（视频/图文）、ID、标题、作者、时长/图片数。**无需 API Key，先解析再决定后续步骤。**
 
-**自动降级机制**：抖音反爬升级后标准解析（`_ROUTER_DATA`）可能失败，此时管线自动降级到浏览器方案（真实 Chrome + detail API，带冷却重试），全程无需手动干预，只需本机装有 Chrome。
+> `douyin_downloader.py` 是统一入口，内部调用 `get_video_info()` 自动判断类型：
+> - `type: video` → 视频帖子，需要硅基流动 API Key
+> - `type: note` → 图文帖子，不需要 API Key
 
 ### 步骤 2：根据类型准备 API Key（仅视频帖子需要）
 
-| 帖子类型 | 是否需要 API Key | 说明                         |
-| -------- | ---------------- | ---------------------------- |
-| 视频     | 需要             | 语音识别必需，见下方配置流程 |
-| 图文     | 不需要           | 直接提取正文和图片           |
+| 帖子类型 | 是否需要 API Key | 说明 |
+|---------|----------------|------|
+| 视频 | 需要 | 语音识别必需，见下方配置流程 |
+| 图文 | 不需要 | 直接提取正文和图片 |
 
 **视频帖子首次配置流程（对话交互）**：
 
@@ -39,7 +55,7 @@ uv run python .claude/skills/douyin-obsidian/scripts/douyin_pipeline.py --link "
 **首次配置流程（对话交互）**：
 
 ```
-🎬 检测到你还没有配置 API Key。
+🎬 检测到你还没有配置硅基流动 API Key。
 
 这是视频文案提取必需的凭证，图文帖子不需要。免费获取，2 分钟搞定：
 
@@ -55,7 +71,7 @@ uv run python .claude/skills/douyin-obsidian/scripts/douyin_pipeline.py --link "
 用户发送 Key 后，执行：
 
 ```
-python douyin_downloader.py --setup-key "<用户提供的密钥>"
+python douyin_video.py --setup-key "<用户提供的密钥>"
 ```
 
 返回成功消息：
@@ -68,32 +84,13 @@ python douyin_downloader.py --setup-key "<用户提供的密钥>"
 
 ## 环境安装
 
-### uv 环境（本项目推荐）
-
-本项目使用 [uv](https://docs.astral.sh/uv/) 管理 Python 环境，所有命令从项目根目录（`douyin-obsidian/`）运行：
-
-```bash
-# 一键安装（uv 自动解析项目 .venv）
-uv run python .claude/skills/douyin-obsidian/scripts/setup.py
-```
-
-运行脚本时统一使用 `uv run python <脚本路径>`，例如：
-
-```bash
-uv run python .claude/skills/douyin-obsidian/scripts/douyin_downloader.py --link "抖音分享链接" --action info
-```
-
-FFmpeg/FFprobe 二进制位于 `.venv/Scripts/`（`uv run` 会自动加入 PATH）。若在其它项目目录运行 `uv run`，会解析到该项目的环境而找不到本 skill 依赖，务必从本项目根目录运行。
-
-**浏览器降级方案依赖**：`douyin_pipeline.py` 在标准解析被反爬拦截时，会用 Playwright 驱动**系统已安装的 Chrome**（非 Playwright 内置浏览器），无需额外安装浏览器。依赖 `playwright` 包由 setup.py 自动安装。
-
-### 一键安装（通用）
+### 一键安装（推荐）
 
 ```bash
 python scripts/setup.py
 ```
 
-该脚本会自动完成：Python 版本检查 → 安装 pip 依赖（requests, ffmpeg-python） → 安装 FFmpeg → 验证结果。
+该脚本会自动完成：Python 版本检查 → 安装 pip 依赖（requests, ffmpeg-python, playwright） → 安装 FFmpeg → 安装 Playwright  Chromium 浏览器 → 验证结果。
 
 ### 手动安装
 
@@ -102,7 +99,7 @@ python scripts/setup.py
 **1. 安装 Python 依赖**
 
 ```bash
-pip install requests ffmpeg-python -i https://pypi.tuna.tsinghua.edu.cn/simple
+pip install requests ffmpeg-python playwright -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
 **2. 安装 FFmpeg 二进制**
@@ -121,7 +118,13 @@ Copy-Item $ffmpeg.FullName "$(Join-Path $(Get-Command python).Source '..\Scripts
 pip uninstall -y imageio-ffmpeg
 ```
 
-**3. 配置 API Key**
+**3. 安装 Playwright 浏览器**
+
+```bash
+playwright install chromium
+```
+
+**4. 配置 API Key**
 
 首次使用时，按「前置检查」中的对话流程配置。
 
@@ -132,101 +135,161 @@ pip uninstall -y imageio-ffmpeg
 ```bash
 cd scripts
 
-# 获取帖子信息（自动识别类型，无需 API Key）
+# === 推荐：统一入口（自动识别类型，一条命令搞定）===
+
+# 仅查看帖子信息（自动识别类型，无需 API Key）
 python douyin_downloader.py --link "抖音分享链接" --action info
 
-# === 视频帖子 ===
-
-# 下载视频
-python douyin_downloader.py --link "抖音分享链接" --action download --output ./videos
-
-# 提取文案并保存到文件（需要 API Key）
+# 提取内容（自动判断类型，视频需 API Key）
 python douyin_downloader.py --link "抖音分享链接" --action extract --output ./output
-
-# 提取文案并同时保存视频
-python douyin_downloader.py --link "抖音分享链接" --action extract --output ./output --save-video
-
-# === 图文帖子 ===
-
-# 提取正文和图片（无需 API Key）
-python douyin_downloader.py --link "图文帖子分享链接" --action extract --output ./output
 
 # 安静模式（减少输出）
 python douyin_downloader.py --link "抖音分享链接" --action extract --output ./output --quiet
 
-# 持久化 API Key（仅视频帖子需要，首次配置）
-python douyin_downloader.py --setup-key "你的硅基流动密钥"
+# 视频帖子提取文案并同时保存视频
+python douyin_downloader.py --link "抖音分享链接" --action extract --output ./output --save-video
+
+# === 单独脚本（也可直接使用）===
+
+# 视频帖子
+python douyin_video.py --link "抖音分享链接" --action download --output ./videos
+python douyin_video.py --link "抖音分享链接" --action extract --output ./output
+python douyin_video.py --setup-key "你的硅基流动密钥"
+
+# 图文帖子
+python douyin_note.py --link "抖音分享链接" --action extract --output ./output --quiet
 ```
 
 ### Python 代码调用
 
 ```python
-from douyin_downloader import get_video_info, download_video, extract_text
+from douyin_downloader import get_video_info
 
-# 获取帖子信息（自动识别类型）
+# 1. 先解析链接，自动识别类型
 info = get_video_info("抖音分享链接")
 
-# 根据类型处理
+# 2. 根据类型选择对应处理函数
 if info.get("type") == "video":
-    # 下载视频
-    video_path = download_video("抖音分享链接", output_dir="./videos")
-
-    # 提取文案并保存到文件（自动读取 ~/.douyin-video/config.json）
-    result = extract_text("抖音分享链接", output_dir="./output")
+    from douyin_video import process_video
+    result = process_video("抖音分享链接", output_dir="./output")
+elif info.get("type") == "note":
+    from douyin_note import process_note
+    result = process_note("抖音分享链接", output_dir="./output")
 else:
-    # 图文帖子：提取正文和图片（无需 API Key）
-    result = extract_text("抖音分享链接", output_dir="./output")
+    raise ValueError(f"未知的帖子类型: {info.get('type')}")
 ```
-
-## 输出位置约定（重要）
-
-所有任务产物统一放在项目根目录（`douyin-obsidian/`）下，结构如下：
-
-```
-douyin-obsidian/
-├── <内容主题概括>-<日期>.md      # 笔记文件：主题概括 + 日期命名
-└── assets/
-    └── <内容主题概括>-<日期>/    # 每个任务一个附件子文件夹（Obsidian 规范命名 assets）
-        ├── <帖子ID>.mp4          # 下载的视频
-        ├── transcript.md         # 文案/逐字稿
-        ├── transcript_raw.txt    # 原始转录文本
-        ├── video_info.json       # 帖子信息（含无水印地址）
-        ├── image_001.jpg         # 图文帖子的图片
-        └── 图表/文档等副产物       # 思维导图、表格等生成物
-```
-
-规则：
-
-- **笔记**：存到项目根，文件名 = 内容主题概括 + `-<YYYYMMDD>`（如 `功能测试用例编写方法-20260820.md`）
-- **副产物**（视频/图片/转录稿/图表等）：一律放进 `assets/<笔记名>/` 子文件夹，**不删除、不移动**
-- **笔记必须链接所有产物**：笔记末尾设「📎 原始素材与附件」区块，用 wikilink 列出全部产物——图片用 `![[xxx.png]]` 嵌入，视频用 `[[xxx.mp4]]` 链接，HTML/文档用 `[[xxx.html]]` 链接
-- 每次任务完成后，**必须向用户汇报产物清单和完整路径**
 
 ## 执行流程
 
 ### 步骤 1：解析链接，识别类型
 
 ```bash
+# 统一入口，自动识别类型
 python douyin_downloader.py --link "<分享链接>" --action info
 ```
 
-返回帖子类型（视频/图文）、ID、标题。解析失败就不用往下走了。如果识别为**图文帖子**，跳转到步骤 3。
+返回帖子类型（视频/图文）、ID、标题。解析失败就不用往下走了。如果识别为**图文帖子**，直接使用 `--action extract` 继续；如果为**视频帖子**，进入步骤 2。
 
-### 步骤 2：提取内容（自动识别类型）
+### 步骤 2：视频帖子 - 提取文案
 
 ```bash
-uv run python .claude/skills/douyin-obsidian/scripts/douyin_pipeline.py \
-  --link "<分享链接>" --output "assets/<笔记名>" --quiet
+python douyin_downloader.py \
+  --link "<分享链接>" --action extract \
+  --output "<临时目录>" --quiet
 ```
 
-- **自动识别帖子类型**：视频帖子走「下载无水印视频 → 提取音频 → 语音识别 → transcript」；图文帖子走「提取正文 → 批量下载图片」
-- **安静模式 `--quiet` 必加**：否则下载进度条会输出大量字符
-- 输出到 `assets/<笔记名>/`（见「输出位置约定」）
-- **自动降级**：标准解析失败（抖音反爬）时自动切浏览器方案，无需重试或手动干预
+- **安静模式 `--quiet` 必加**：用于抑制逐帧进度条（下载百分比、图片计数）刷屏
+- **阶段里程碑不受 `--quiet` 影响**，会照常输出，形如：
 
-产物：`assets/<笔记名>/transcript.md` + `transcript_raw.txt` + `video_info.json`（+ 视频 `mp4` 或 `image_0xx` 图片）
+  ```
+  [1/5] 正在解析抖音分享链接
+  [1/5] 视频帖子 | 时长 42 秒 | 作者 xxx
+  [2/5] 正在下载视频
+  [3/5] 检测内嵌字幕
+  [4/5] 未检测到内嵌字幕，开始提取音频
+  [5/5] 正在保存文案
+  ```
 
-### 步骤 3：结构化整理
+  **必须把这些里程碑转述给用户**（如「正在下载视频…」「正在识别语音，约需 20 秒」），
+  否则用户会在几十秒里看不到任何反馈，误以为卡死。调用前先交代总步骤数。
+- 先输出到临时目录，不要直接写进 vault——要经过整理再入库
+- 视频帖子需要硅基流动 API Key，首次使用会引导配置
+
+流程：下载视频 → 检测内嵌字幕 → 无字幕则提取音频 → 语音识别 → 保存文案
+
+产物：`<临时目录>/<视频ID>/transcript.md`
+
+### 步骤 3：图文帖子 - 提取正文和图片
+
+```bash
+python douyin_downloader.py \
+  --link "<分享链接>" --action extract \
+  --output "<临时目录>" --quiet
+```
+
+- **无需 API Key**，图文帖子直接提取页面正文并批量下载图片
+
+产物：`<临时目录>/<笔记ID>/transcript.md` + `image_001.jpg` 等图片文件
+
+> ⚠️ 以下为脚本的**临时输出文件结构**，**不是最终归档格式**。提取后需经过步骤 4 的结构化整理才能入库。
+
+## 输出格式
+
+提取内容后，每个帖子保存到独立文件夹：
+
+```
+output/
+├── 7600361826030865707/           # 视频/笔记ID为文件夹名
+│   └── transcript.md              # Markdown 格式文案文件
+├── 7581044356631612699/           # 图文帖子示例
+│   ├── transcript.md              # 正文内容
+│   ├── image_001.jpg              # 下载的图片
+│   ├── image_002.jpg
+│   └── image_003.jpg
+└── ...
+```
+
+### 视频帖子输出结构
+
+```
+<视频ID>/
+├── transcript.md                   # 包含逐字稿
+└── <视频ID>.mp4                    # 使用 --save-video 时保存
+```
+
+### 图文帖子输出结构
+
+```
+<笔记ID>/
+├── transcript.md                   # 包含正文和图片引用
+├── image_001.jpg                   # 下载的图片（格式可能为 jpg/webp/png）
+├── image_002.jpg
+└── ...
+```
+
+transcript.md 格式：
+
+```markdown
+# <标题>
+
+| 属性 | 值 |
+|------|----|
+| 类型 | 图文 |
+| ID | `xxx` |
+| 提取时间 | 2026-08-06 xx:xx:xx |
+
+---
+
+## 正文内容
+
+<desc 字段内容>
+
+## 原始图片
+
+![图片1](image_001.webp)
+```
+
+### 步骤 4：结构化整理
 
 读取 transcript.md，加工成知识库笔记。**不要直接搬运原始转录**，要做两层：
 
@@ -241,7 +304,13 @@ uv run python .claude/skills/douyin-obsidian/scripts/douyin_pipeline.py \
 
 收尾自检：写完笔记后对照原文检查一遍——有没有漏掉的关键点？有没有空话？用户读完是否可以直接照做？
 
-**视频帖子**：读取语音逐字稿，提炼内容。
+**视频帖子**：读取字幕或者语音逐字稿，提炼内容。
+
+- **ASR 错字必须顺手修正**：语音识别（SenseVoiceSmall）会产生同音错字、断句缺失。
+  整理时顺带修正明显错字、补上标点与断句。
+  **仅修正识别错误，禁止改写、扩写、总结原文含义**；存疑处保留原文并标注 `〔?〕`。
+  这一步无需额外调用 API——你在整理时通读原文，天然就是纠错环节。
+
 **图文帖子**：读取 desc 文案 + 读取原始图片（用视觉能力），提炼图片中的表格和数据。
 
 frontmatter 必填字段：
@@ -318,69 +387,59 @@ tags: [...]
 - **轻量/标准档图片放末尾**：正文中不插入图片，所有图片统一放在文末「原始图片」区块
 - **深度档图文就近**：当文本内容较多、需要对照理解时，图片可插入在对应位置
 
-### 步骤 4：归档与索引
+### 步骤 5：归档与索引
 
-- 笔记存到项目根：`douyin-obsidian/<内容主题概括>-<YYYYMMDD>.md`
-- 原始素材与副产物（视频/图片/转录稿/图表）**保留在 `assets/<笔记名>/`**，不删除、不移动
-- 笔记中通过 wikilink（`![[文件名]]`）引用 assets 中的图片，Obsidian 会全库解析
-- 更新 `INDEX.md` 中对应目录的条目（如存在）
-- 最后向用户汇报完整的产物位置清单
+> 所有归档操作均在 Obsidian vault 根目录下执行，使用相对路径。
 
-## 输出格式
+#### 文件命名与放置
 
-提取内容后，每个帖子保存到独立文件夹：
+- **结构化笔记（.md）**：直接放在对应分类目录下，三位数字前缀命名，如 `001-self-integrity-scale.md`
+- **图文帖子图片**：统一放入该分类目录下的 `media/` 文件夹，以笔记名建立同名子目录存放，如：
+  ```
+  0-raw-data/01-knowledge/
+  ├── 026-douyin-anime-style-prompts-8styles.md          # 笔记文件
+  └── media/
+      └── 026-douyin-anime-style-prompts-8styles/       # 图片子目录
+          ├── image_001.webp
+          ├── image_002.webp
+          └── ...
+  ```
+- **视频帖子**：如需要保存视频文件，使用 `--save-video` 参数，视频文件放在笔记同目录或指定位置
 
-```
-output/
-├── 7600361826030865707/           # 视频/笔记ID为文件夹名
-│   └── transcript.md              # Markdown 格式文案文件
-├── 7581044356631612699/           # 图文帖子示例
-│   ├── transcript.md              # 正文内容
-│   ├── image_001.jpg              # 下载的图片
-│   ├── image_002.jpg
-│   └── image_003.jpg
-└── ...
-```
+#### 分类规则
 
-### 视频帖子输出结构
+根据内容主题选择 `category`：
+- `relationships` — 感情相关
+- `knowledge` — 知识/技能/AI 相关
+- `misc` — 游戏、娱乐、其他未分类内容
 
-```
-<视频ID>/
-├── transcript.md                   # 包含逐字稿
-└── <视频ID>.mp4                    # 使用 --save-video 时保存
-```
+#### 索引更新
 
-### 图文帖子输出结构
+- 更新对应分类目录下的索引文件（如 `00-knowledge-index.md`、`0-fun-index.md`），添加新条目链接
+- 索引条目格式：`[[文件名]] — 内容简述`
 
-```
-<笔记ID>/
-├── transcript.md                   # 包含正文和图片引用
-├── image_001.jpg                   # 下载的图片（格式可能为 jpg/webp/png）
-├── image_002.jpg
-└── ...
-```
+#### 清理
 
-transcript.md 格式：
+- 归档完成后删除临时提取目录
 
-```markdown
-# <标题>
+## 技术原理
 
-| 属性 | 值 |
-|------|----|
-| 类型 | 图文 |
-| ID | `xxx` |
-| 提取时间 | 2026-08-06 xx:xx:xx |
+### 新版：Playwright + 桌面端 API
 
----
+抖音在 2025-2026 年期间更新了页面结构，原来的 `_ROUTER_DATA` → `videoInfoRes` 数据源已失效。新版脚本采用以下策略：
 
-## 正文内容
+1. **Playwright 无头浏览器**：模拟桌面端 Chrome 访问分享链接
+2. **API 拦截**：在页面渲染过程中拦截 `aweme/v1/web/aweme/detail/` API 的 JSON 响应
+3. **直接下载**：从 API 响应中提取 `play_addr.url_list` 中的无水印视频地址
+4. **四层回退**：
+   - **图文帖子优先层**：从页面 SSR 注入数据 `self.__pace_f` 提取正文和图片（图文帖子专属，无需 API 调用）
+   - 第一层：桌面端 `aweme/detail` API
+   - 第二层：移动端 `aweme/post` API
+   - 第三层：旧版 `_ROUTER_DATA` 解析（兼容）
 
-<desc 字段内容>
+### 旧版：_ROUTER_DATA 页面解析
 
-## 原始图片
-
-![图片1](image_001.webp)
-```
+通过解析分享页 HTML 中的 `window._ROUTER_DATA` JavaScript 变量获取视频信息。作为四层回退的最后一道保障。
 
 ## 常见问题
 
@@ -388,16 +447,14 @@ transcript.md 格式：
 
 - 确保链接是有效的抖音分享链接
 - 链接格式通常为 `https://v.douyin.com/xxxxx/` 或完整的抖音视频 URL
-- 标准解析失败（抖音反爬 JSVM 壳）时，`douyin_pipeline.py` 会自动降级浏览器方案，**无需手动处理**
-- 若浏览器方案也失败（连续风控 403），脚本会提示"标准解析与浏览器方案均失败"，等待几分钟后重试即可
-- 浏览器方案需要本机安装 Chrome（Playwright 驱动系统 Chrome，非内置浏览器）
+- 如果 Playwright 无法打开页面，检查网络连接
 
 ### 提取文案失败
 
 - 确认 API Key 已配置（仅视频帖子需要）
-- 运行 `python douyin_downloader.py --setup-key "你的密钥"`
+- 运行 `python douyin_video.py --setup-key "你的密钥"`
 - 确保 API 密钥有效且有足够的配额
-- 确保 FFmpeg 已正确安装（运行 `python scripts/setup.py` 验证）
+- 确保 FFmpeg 和 Playwright 已正确安装
 
 ### 图文帖子提取失败
 
@@ -411,6 +468,12 @@ transcript.md 格式：
 - macOS：`brew install ffmpeg`
 - Linux：`apt install ffmpeg`
 
+### Playwright 相关错误
+
+- 确保已安装 Chromium：`playwright install chromium`
+- 如果安装失败，尝试：`playwright install --force chromium`
+- 网络受限时可尝试镜像源
+
 ### 下载速度慢
 
 - 这取决于网络条件和视频大小
@@ -420,12 +483,14 @@ transcript.md 格式：
 
 - **API Key 存储**：仅保存在用户本地 `~/.douyin-video/config.json`，不会被上传或同步
 - **密钥传输**：仅通过 HTTPS `Authorization: Bearer` 头发送给硅基流动 API，不写入任何日志
-- **外发域名**：仅 `api.siliconflow.cn`（语音识别）和 `www.iesdouyin.com`（视频/图文解析）
-- **无危险调用**：脚本不包含 `subprocess`/`socket`/`pickle`/`eval`/`exec` 等调用
+- **外发域名**：仅 `api.siliconflow.cn`（语音识别）和抖音 CDN 域名（视频下载）
+- **subprocess 用途说明**：`subprocess` 仅用于调用 ffmpeg / ffprobe 处理音视频，参数均为硬编码，不存在命令注入风险。脚本不包含 `socket` / `pickle` / `eval` / `exec` 等调用
 - **图文帖子**：不涉及任何 API 调用，仅从抖音页面提取公开数据
+- **Playwright 数据**：仅用于拦截抖音公开 API 响应，不上传任何数据
 
 ## 注意事项
 
 - 本工具仅供学习和研究使用
 - 使用时需遵守相关法律法规
 - 请勿用于任何侵犯版权或违法的目的
+- Playwright 需要下载 Chromium 浏览器（约 300MB），首次安装可能需要一些时间

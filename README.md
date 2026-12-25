@@ -5,14 +5,16 @@
 - **图文帖子提取**：支持抖音图文笔记的正文提取与图片批量下载
 - **结构化归档到 Obsidian**：一键提取视频文案和图文内容，根据内容文字总量自动生成轻量/标准/深度三档结构化 Markdown 文档，直接保存至 Obsidian 知识库
 
-从抖音分享链接自动识别内容类型：视频帖子走「无水印下载 → 语音识别 → 文案提取」管线，图文帖子走「正文提取 → 图片批量下载」管线，结构化 Markdown 归档，一键完成。
+从抖音分享链接自动识别内容类型：视频帖子走「Playwright 拦截 API → 无水印下载 → 检测内嵌字幕 → 无字幕时语音识别 → 文案提取」管线，图文帖子走「正文提取 → 图片批量下载」管线，结构化 Markdown 归档，一键完成。
 
 ![Python](https://img.shields.io/badge/python-3.8%2B-blue)
 ![Obsidian](https://img.shields.io/badge/obsidian-skill-green)
 
+📋 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)
+
 ## 功能特性
 
-- 🎬 **视频帖子**：无水印下载 + 语音识别提取口播文案 + 保存视频文件
+- 🎬 **视频帖子**：Playwright 拦截桌面端 API → 无水印下载 + 内嵌字幕检测 / 无字幕时语音识别 + 保存视频文件
 - 🖼️ **图文帖子**：提取正文文字 + 批量下载图片
 - 📝 **结构化归档**：自动生成符合 Obsidian 知识库规范的 Markdown 笔记
 - 🔐 **安全存储**：API Key 仅保存在本地，不上传
@@ -22,6 +24,7 @@
 
 - Python 3.8+
 - FFmpeg（视频帖子语音识别必需，一键安装脚本会自动配置）
+- Playwright + Chromium（视频帖子 API 拦截必需，一键安装脚本会自动配置）
 - 硅基流动 API Key（仅视频帖子需要，[免费获取](https://cloud.siliconflow.cn/)）
 
 ## 快速开始
@@ -96,6 +99,7 @@ Agent 会自动完成：解析链接 → 识别帖子类型 → 提取内容 →
 每次对话先解析链接，识别帖子类型：
 
 ```bash
+# 统一入口，自动识别类型
 python scripts/douyin_downloader.py --link "抖音分享链接" --action info
 ```
 
@@ -104,8 +108,20 @@ python scripts/douyin_downloader.py --link "抖音分享链接" --action info
 ### 视频帖子处理流程
 
 ```
-分享链接 → 无水印下载视频 → 提取音频 → 语音识别 → 文案提取 → 结构化 Markdown 笔记
+分享链接 → Playwright 拦截 aweme/detail API → 提取无水印视频地址 → 下载视频 → 提取音频 → 语音识别 → 文案提取 → 结构化 Markdown 笔记
 ```
+
+四层数据源回退策略：
+
+**图文帖子**先尝试从页面 SSR 注入数据 `self.__pace_f` 提取正文和图片（首选），再走以下 API 回退：
+1. 桌面端 `aweme/v1/web/aweme/detail/` API（首选）
+2. 移动端 `aweme/v2/aweme/post/` API（回退）
+3. 页面 `_ROUTER_DATA` 解析（最终回退）
+
+**视频帖子**使用以下三层回退：
+1. 桌面端 `aweme/v1/web/aweme/detail/` API（首选）
+2. 移动端 `aweme/v2/aweme/post/` API（回退）
+3. 页面 `_ROUTER_DATA` 解析（最终回退）
 
 需要 API Key，输出：
 - `transcript.md`（包含逐字稿）
@@ -138,35 +154,59 @@ output/
 
 ## 命令行使用
 
+> ⚠️ **v2.1 变更提醒**：统一入口 `douyin_downloader.py` 已移除 `--action download` 和 `--setup-key`，这两个参数已移至 `douyin_video.py`。
+
+- `--quiet`：安静模式，跳过下载进度条等详细输出，仅保留关键结果。
+
 ```bash
-# 查看帖子信息（无需 API Key）
-python scripts/douyin_downloader.py --link "https://v.douyin.com/xxxxx/" --action info
+# === 推荐：统一入口（自动识别类型）===
 
-# 下载视频
-python scripts/douyin_downloader.py --link "https://v.douyin.com/xxxxx/" --action download --output ./videos
+# 仅查看帖子信息
+python scripts/douyin_downloader.py --link "抖音分享链接" --action info
 
-# 提取文案（需要 API Key）
-python scripts/douyin_downloader.py --link "https://v.douyin.com/xxxxx/" --action extract --output ./output
+# 提取内容（自动判断类型，视频需 API Key）
+python scripts/douyin_downloader.py --link "抖音分享链接" --action extract --output ./output
 
-# 图文帖子提取（无需 API Key）
-python scripts/douyin_downloader.py --link "https://v.douyin.com/xxxxx/" --action extract --output ./output --quiet
+# 安静模式
+python scripts/douyin_downloader.py --link "抖音分享链接" --action extract --output ./output --quiet
 
-# 持久化 API Key（首次配置）
-python scripts/douyin_downloader.py --setup-key "你的硅基流动密钥"
+# 视频帖子提取文案并同时保存视频
+python scripts/douyin_downloader.py --link "抖音分享链接" --action extract --output ./output --save-video
+
+# === 单独脚本（也可直接使用）===
+
+# 视频帖子
+python scripts/douyin_video.py --link "抖音分享链接" --action download --output ./videos
+python scripts/douyin_video.py --link "抖音分享链接" --action extract --output ./output
+python scripts/douyin_video.py --setup-key "你的硅基流动密钥"
+
+# 图文帖子
+python scripts/douyin_note.py --link "抖音分享链接" --action extract --output ./output --quiet
 ```
 
 ## Python API
 
 ```python
-from douyin_downloader import get_video_info, download_video, extract_text
+# 方式一：使用统一入口脚本（推荐）
+import subprocess
+result = subprocess.run(
+    ["python", "scripts/douyin_downloader.py", "--link", "抖音分享链接", "--action", "extract", "--output", "./output"],
+    capture_output=True, text=True
+)
+
+# 方式二：直接调用（内部自动判断类型）
+from douyin_downloader import get_video_info
 
 info = get_video_info("抖音分享链接")
 
 if info.get("type") == "video":
-    video_path = download_video("抖音分享链接", output_dir="./videos")
-    result = extract_text("抖音分享链接", output_dir="./output")
+    from douyin_video import process_video
+    result = process_video("抖音分享链接", output_dir="./output")
+elif info.get("type") == "note":
+    from douyin_note import process_note
+    result = process_note("抖音分享链接", output_dir="./output")
 else:
-    result = extract_text("抖音分享链接", output_dir="./output")
+    raise ValueError(f"未知的帖子类型: {info.get('type')}")
 ```
 
 ## 常见问题
@@ -179,7 +219,7 @@ else:
 ### 提取文案失败
 
 - 确认 API Key 已配置（仅视频帖子需要）
-- 运行 `python douyin_downloader.py --setup-key "你的密钥"`
+- 运行 `python douyin_video.py --setup-key "你的密钥"`
 - 确保 API 密钥有效且有足够的配额
 - 确保 FFmpeg 已正确安装（运行 `python scripts/setup.py` 验证）
 
@@ -195,13 +235,21 @@ else:
 - macOS：`brew install ffmpeg`
 - Linux：`apt install ffmpeg`
 
+### Playwright 相关错误
+
+- 确保已安装 Chromium：`playwright install chromium`
+- 如果安装失败，尝试：`playwright install --force chromium`
+- 网络受限时可尝试镜像源
+- 首次安装需要下载约 300MB 的浏览器文件
+
 ## 安全说明
 
 - **API Key 存储**：仅保存在用户本地 `~/.douyin-video/config.json`，不会被上传或同步
 - **密钥传输**：仅通过 HTTPS `Authorization: Bearer` 头发送给硅基流动 API，不写入任何日志
-- **外发域名**：仅 `api.siliconflow.cn`（语音识别）和 `www.iesdouyin.com`（视频/图文解析）
-- **无危险调用**：脚本不包含 `subprocess`/`socket`/`pickle`/`eval`/`exec` 等调用
+- **外发域名**：仅 `api.siliconflow.cn`（语音识别）和抖音 CDN 域名（视频下载）
+- **subprocess 用途说明**：`subprocess` 仅用于调用 ffmpeg 视频处理和 pip / Playwright 依赖安装，参数均为硬编码，不存在命令注入风险。脚本不包含 `socket` / `pickle` / `eval` / `exec` 等调用
 - **图文帖子**：不涉及任何 API 调用，仅从抖音页面提取公开数据
+- **Playwright 数据**：仅用于拦截抖音公开 API 响应，不上传任何数据
 
 ## 免责声明
 
