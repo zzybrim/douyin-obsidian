@@ -10,6 +10,7 @@ import os
 import sys
 import re
 import json
+import time
 import shutil
 import subprocess
 import tempfile
@@ -64,6 +65,7 @@ TEXT_SUBTITLE_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "te
 TIMEOUT_DOWNLOAD = (10, 60)      # 视频下载：连接 10s，读取 60s
 TIMEOUT_TRANSCRIBE = (10, 180)   # 语音识别：长音频转写慢，放宽
 RETRY_TIMES = 3                  # 下载失败重试次数（指数退避）
+MAX_DOWNLOAD_ATTEMPTS = 4        # 视频下载遇到 403 限流时的最大尝试次数（含重新解析链接）
 
 # ── 音频处理常量 ──
 # 语音识别无需高保真：16kHz 单声道 32kbps，体积约为原 q=0(≈320kbps) 的 1/10
@@ -536,9 +538,21 @@ def process_video(share_link: str, api_key: str = "", output_dir: str = "./outpu
     # 2. 准备 API Key
     key = _get_api_key(api_key)
 
-    # 3. 下载视频
+    # 3. 下载视频（遇到 CDN 403 限流时冷却后重新解析签名链接重试）
     stage("2/5", "正在下载视频")
-    video_path = download_video(info, Path(output_dir), show_progress=show_progress)
+    video_path = None
+    for attempt in range(1, MAX_DOWNLOAD_ATTEMPTS + 1):
+        try:
+            video_path = download_video(info, Path(output_dir), show_progress=show_progress)
+            break
+        except requests.HTTPError as e:
+            status_code = e.response.status_code if e.response is not None else None
+            if status_code != 403 or attempt >= MAX_DOWNLOAD_ATTEMPTS:
+                raise
+            wait_sec = 20 * attempt
+            stage("2/5", f"视频下载遇到 403 限流，{wait_sec} 秒后重新解析链接重试（{attempt}/{MAX_DOWNLOAD_ATTEMPTS - 1}）")
+            time.sleep(wait_sec)
+            info = processor.parse_share_url(share_link)
 
     # 4. 检测内嵌字幕（显式步骤，不可跳过）
     stage("3/5", "检测内嵌字幕")

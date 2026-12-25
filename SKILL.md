@@ -229,7 +229,7 @@ python douyin_downloader.py \
 
 - **无需 API Key**，图文帖子直接提取页面正文并批量下载图片
 
-产物：`<临时目录>/<笔记ID>/transcript.md` + `image_001.jpg` 等图片文件
+产物：`<临时目录>/<笔记ID>/transcript.md` + `<帖子ID>_image_001.jpg` 等图片文件
 
 > ⚠️ 以下为脚本的**临时输出文件结构**，**不是最终归档格式**。提取后需经过步骤 4 的结构化整理才能入库。
 
@@ -243,9 +243,9 @@ output/
 │   └── transcript.md              # Markdown 格式文案文件
 ├── 7581044356631612699/           # 图文帖子示例
 │   ├── transcript.md              # 正文内容
-│   ├── image_001.jpg              # 下载的图片
-│   ├── image_002.jpg
-│   └── image_003.jpg
+│   ├── 7581044356631612699_image_001.jpg  # 下载的图片
+│   ├── 7581044356631612699_image_002.jpg
+│   └── 7581044356631612699_image_003.jpg
 └── ...
 ```
 
@@ -262,8 +262,8 @@ output/
 ```
 <笔记ID>/
 ├── transcript.md                   # 包含正文和图片引用
-├── image_001.jpg                   # 下载的图片（格式可能为 jpg/webp/png）
-├── image_002.jpg
+├── <帖子ID>_image_001.jpg          # 下载的图片（格式可能为 jpg/webp/png）
+├── <帖子ID>_image_002.jpg
 └── ...
 ```
 
@@ -286,7 +286,7 @@ transcript.md 格式：
 
 ## 原始图片
 
-![图片1](image_001.webp)
+![图片1](<帖子ID>_image_001.webp)
 ```
 
 ### 步骤 4：结构化整理
@@ -386,6 +386,7 @@ tags: [...]
 - **保持叙事线**：观点 → 证据 → 结论 → 行动建议
 - **轻量/标准档图片放末尾**：正文中不插入图片，所有图片统一放在文末「原始图片」区块
 - **深度档图文就近**：当文本内容较多、需要对照理解时，图片可插入在对应位置
+- **STAR 法则（项目经历/案例复盘类）**：项目经历、案例拆解或问题复盘类内容，优先按 **STAR 法则**整理：S（Situation 情境）→ T（Task 任务）→ A（Action 行动）→ R（Result 结果）；原内容自带 STAR 结构时保留并强化，叙述散乱时按 STAR 重组补全
 
 ### 步骤 5：归档与索引
 
@@ -400,8 +401,8 @@ tags: [...]
   ├── 026-douyin-anime-style-prompts-8styles.md          # 笔记文件
   └── media/
       └── 026-douyin-anime-style-prompts-8styles/       # 图片子目录
-          ├── image_001.webp
-          ├── image_002.webp
+          ├── <帖子ID>_image_001.webp
+          ├── <帖子ID>_image_002.webp
           └── ...
   ```
 - **视频帖子**：如需要保存视频文件，使用 `--save-video` 参数，视频文件放在笔记同目录或指定位置

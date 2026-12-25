@@ -73,6 +73,8 @@ def download_images(note_info: dict, output_dir: Path, show_progress: bool = Tru
     session = _build_session()
 
     try:
+        note_id = note_info.get("video_id", "")
+        prefix = f"{note_id}_" if note_id else ""
         for i, img_url in enumerate(image_urls):
             if ".webp" in img_url:
                 ext = "webp"
@@ -81,7 +83,7 @@ def download_images(note_info: dict, output_dir: Path, show_progress: bool = Tru
             else:
                 ext = "jpg"
 
-            filename = f"image_{i + 1:03d}.{ext}"
+            filename = f"{prefix}image_{i + 1:03d}.{ext}"
             filepath = output_dir / filename
 
             try:

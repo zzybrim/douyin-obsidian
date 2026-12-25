@@ -135,7 +135,7 @@ python scripts/douyin_downloader.py --link "抖音分享链接" --action info
 
 无需 API Key，输出：
 - `transcript.md`（包含正文和图片引用）
-- `image_001.jpg` 等图片文件
+- `<帖子ID>_image_001.jpg` 等图片文件
 
 ## 输出结构
 
@@ -143,7 +143,7 @@ python scripts/douyin_downloader.py --link "抖音分享链接" --action info
 output/
 ├── <视频ID或笔记ID>/
 │   ├── transcript.md      # 文案内容
-│   ├── image_001.jpg      # 下载的图片（图文帖子）
+│   ├── <帖子ID>_image_001.jpg  # 下载的图片（图文帖子）
 │   └── <视频ID>.mp4       # 视频文件（可选）
 └── ...
 ```
