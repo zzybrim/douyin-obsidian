@@ -1,0 +1,24 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements.txt
+      - run: python -c "import ast, glob; [ast.parse(open(p, encoding='utf-8').read()) for p in sorted(glob.glob('scripts/*.py'))]; print('syntax OK')"
+      - run: |
+          python scripts/douyin_downloader.py --help > /dev/null
+          python scripts/douyin_video.py --help > /dev/null
+          python scripts/douyin_note.py --help > /dev/null
+          python scripts/setup.py --help > /dev/null
