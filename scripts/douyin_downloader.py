@@ -124,8 +124,12 @@ class DouyinProcessor:
             info = self._parse_legacy(share_url)
             if self._is_valid_info(info):
                 return info
-        except Exception:
-            pass
+            print(f"[WARN] 移动端解析结果字段不完整: type={info.get('type')}, id={info.get('video_id')}", flush=True)
+        except RuntimeError:
+            # 命中 WAF/风控时直接抛出，避免继续连续请求触发更严拦截
+            raise
+        except Exception as e:
+            print(f"[WARN] 移动端解析失败 ({type(e).__name__}: {e})，尝试 Playwright 回退", flush=True)
 
         # 回退：Playwright 无头浏览器拦截 + __pace_f SSR 解析
         return self._parse_with_playwright(share_url)
@@ -380,26 +384,35 @@ class DouyinProcessor:
         }
 
     def _parse_legacy(self, share_url: str) -> dict:
-        """移动端分享页 _ROUTER_DATA 解析，作为回退方案"""
+        """移动端分享页 _ROUTER_DATA 解析（优先复用重定向响应，减少请求次数）"""
         share_response = requests.get(share_url, headers=MOBILE_HEADERS, allow_redirects=True, timeout=15)
+        share_response.raise_for_status()
         video_id = share_response.url.split("?")[0].strip("/").split("/")[-1]
-
-        final_url = share_response.url
-        if '/share/note/' in final_url or '/note/' in final_url:
-            page_url = f'https://www.iesdouyin.com/share/note/{video_id}/'
-        else:
-            page_url = f'https://www.iesdouyin.com/share/video/{video_id}/'
-
-        response = requests.get(page_url, headers=MOBILE_HEADERS, timeout=15)
-        response.raise_for_status()
 
         pattern = re.compile(
             r"window\._ROUTER_DATA\s*=\s*(.*?)</script>",
             flags=re.DOTALL,
         )
-        find_res = pattern.search(response.text)
+        html_text = share_response.text
+        find_res = pattern.search(html_text)
         if not find_res or not find_res.group(1):
-            raise ValueError("从HTML中解析视频信息失败")
+            if '_waf' in html_text and len(html_text) < 10000:
+                raise RuntimeError("抖音触发了临时风控/WAF 校验，请稍后重试")
+
+            final_url = share_response.url
+            if '/share/note/' in final_url or '/note/' in final_url:
+                page_url = f'https://www.iesdouyin.com/share/note/{video_id}/'
+            else:
+                page_url = f'https://www.iesdouyin.com/share/video/{video_id}/'
+
+            response = requests.get(page_url, headers=MOBILE_HEADERS, timeout=15)
+            response.raise_for_status()
+            html_text = response.text
+            find_res = pattern.search(html_text)
+            if not find_res or not find_res.group(1):
+                if '_waf' in html_text and len(html_text) < 10000:
+                    raise RuntimeError("抖音触发了临时风控/WAF 校验，请稍后重试")
+                raise ValueError("从HTML中解析视频信息失败")
 
         json_data = json.loads(find_res.group(1).strip())
         VIDEO_ID_PAGE_KEY = "video_(id)/page"
