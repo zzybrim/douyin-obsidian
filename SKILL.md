@@ -82,6 +82,33 @@ python douyin_video.py --setup-key "<用户提供的密钥>"
 
 此后所有使用，Claude 先读取 `~/.douyin-video/config.json`，有 Key 直接走流程，全程静默。
 
+### 步骤 3：首次使用配置中间产物保存偏好
+
+首次执行提取前，先检查本地是否已保存中间产物偏好（不会输出 API Key）：
+
+```bash
+python douyin_downloader.py --show-intermediate
+```
+
+如果输出为 `NOT_CONFIGURED`，用大白话一次性向用户确认以下两项：
+
+1. **中间产物要不要保留？**（可多选，或全部不保留）
+   - 原视频（`.mp4`，自带声音）
+   - 图文原图（`image_*` 图片文件）
+   - 原始文字稿 / 语音转录原稿（`transcript.md`）
+   - 说明：语音识别时临时提取的 `.mp3` 音频固定自动删除（原视频已包含音频）
+2. **如果要保留，保存在哪个本地目录？**（例如 `D:\DouyinArchive`）
+
+用户确认后，执行：
+
+```bash
+python douyin_downloader.py --setup-intermediate \
+  [--keep-video] [--keep-images] [--keep-transcript] \
+  [--save-dir "<用户指定的保存目录>"]
+```
+
+后续再使用时，直接读取 `~/.douyin-video/config.json` 中的 `intermediate` 偏好静默执行，不再反复询问；除非用户明确说要修改设置，或仅对当次任务临时覆盖。
+
 ## 环境安装
 
 ### 一键安装（推荐）
@@ -153,6 +180,12 @@ python douyin_downloader.py --link "抖音分享链接" --action extract --outpu
 # 视频帖子提取文案并同时保存视频
 python douyin_downloader.py --link "抖音分享链接" --action extract --output ./output --save-video
 
+# 查看当前中间产物保存偏好（不包含 API Key）
+python douyin_downloader.py --show-intermediate
+
+# 配置中间产物保存偏好（视频/图片/原始文字稿可选，临时音频固定删除）
+python douyin_downloader.py --setup-intermediate --keep-video --keep-images --keep-transcript --save-dir "D:\DouyinArchive"
+
 # === 单独脚本（也可直接使用）===
 
 # 视频帖子
@@ -217,6 +250,8 @@ python douyin_downloader.py \
   **必须把这些里程碑转述给用户**（如「正在下载视频…」「正在识别语音，约需 20 秒」），
   否则用户会在几十秒里看不到任何反馈，误以为卡死。调用前先交代总步骤数。
 - 先输出到临时目录，不要直接写进 vault——要经过整理再入库
+- 如果 `intermediate.keep_video` 为 `true`（或用户本次明确要求保留视频），命令中必须加上 `--save-video`；保留的 `.mp4` 会保存在 `<临时目录>/<视频ID>/<视频ID>.mp4`，与 `transcript.md` 同级
+- 语音识别时临时提取的 `.mp3` 音频无论如何都会固定自动删除
 - 视频帖子需要硅基流动 API Key，首次使用会引导配置
 
 流程：下载视频 → 检测内嵌字幕 → 无字幕则提取音频 → 语音识别 → 保存文案
@@ -409,7 +444,7 @@ tags: [...]
           ├── <帖子ID>_image_002.webp
           └── ...
   ```
-- **视频帖子**：如需要保存视频文件，使用 `--save-video` 参数，视频文件放在笔记同目录或指定位置
+- **视频帖子**：若 `intermediate.keep_video` 为 `true`（或用户本次要求保留），提取时使用 `--save-video` 参数；视频会生成在 `<临时目录>/<视频ID>/<视频ID>.mp4`，归档清理前按下方规则拷贝到 `intermediate.save_dir`（或用户本次指定目录）
 
 #### 分类规则
 
@@ -425,7 +460,13 @@ tags: [...]
 
 #### 清理
 
-- 归档完成后删除临时提取目录
+- 删除 `<临时目录>` 前，先读取 `intermediate` 偏好（或当次用户临时覆盖）：
+  - 若 `keep_video`、`keep_images`、`keep_transcript` 中至少有一项为 `true` 且 `save_dir` 非空，将对应文件从 `<临时目录>/<视频ID或笔记ID>/` 拷贝到 `<save_dir>/<视频ID或笔记ID>/`：
+    - `keep_video` → `<视频ID>.mp4`
+    - `keep_images` → `<帖子ID>_image_*.*`
+    - `keep_transcript` → `transcript.md`
+  - 语音识别生成的 `.mp3` 临时音频固定自动删除，不拷贝保留。
+- 拷贝完成后（或无需保留任何中间产物时），删除 `<临时目录>`。
 
 ## 技术原理
 
@@ -480,7 +521,7 @@ tags: [...]
 
 ## 安全说明
 
-- **API Key 存储**：仅保存在用户本地 `~/.douyin-video/config.json`，不会被上传或同步
+- **本地配置存储**：API Key 与中间产物保存偏好仅保存在用户本地 `~/.douyin-video/config.json`，不会被上传或同步
 - **密钥传输**：仅通过 HTTPS `Authorization: Bearer` 头发送给硅基流动 API，不写入任何日志
 - **外发域名**：仅 `api.siliconflow.cn`（语音识别）、`www.iesdouyin.com`（移动端分享页解析）和抖音 CDN 域名（视频/图片下载）
 - **subprocess 用途说明**：`subprocess` 仅用于调用 ffmpeg / ffprobe 处理音视频，参数均为硬编码，不存在命令注入风险。脚本不包含 `socket` / `pickle` / `eval` / `exec` 等调用

@@ -575,11 +575,13 @@ def process_video(share_link: str, api_key: str = "", output_dir: str = "./outpu
     key = _get_api_key(api_key)
 
     # 3. 下载视频（遇到 CDN 403 限流时冷却后重新解析签名链接重试）
+    post_folder = Path(output_dir) / info['video_id']
+    post_folder.mkdir(parents=True, exist_ok=True)
     stage("2/5", "正在下载视频")
     video_path = None
     for attempt in range(1, MAX_DOWNLOAD_ATTEMPTS + 1):
         try:
-            video_path = download_video(info, Path(output_dir), show_progress=show_progress)
+            video_path = download_video(info, post_folder, show_progress=show_progress)
             break
         except requests.HTTPError as e:
             status_code = e.response.status_code if e.response is not None else None
@@ -607,8 +609,6 @@ def process_video(share_link: str, api_key: str = "", output_dir: str = "./outpu
 
     # 6. 保存 transcript.md
     stage("5/5", "正在保存文案")
-    post_folder = Path(output_dir) / info['video_id']
-    post_folder.mkdir(parents=True, exist_ok=True)
     transcript_path = post_folder / "transcript.md"
 
     with open(transcript_path, 'w', encoding='utf-8') as f:

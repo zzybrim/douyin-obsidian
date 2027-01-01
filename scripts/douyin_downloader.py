@@ -74,31 +74,63 @@ def _get_config_dir() -> Path:
 def _get_config_path() -> Path:
     return _get_config_dir() / CONFIG_FILE_NAME
 
-def load_persisted_api_key() -> Optional[str]:
-    """从本地配置文件读取持久化的 API Key"""
+def _load_config() -> dict:
+    """读取本地配置文件，不存在或解析失败时返回空字典"""
     config_path = _get_config_path()
     if not config_path.is_file():
-        return None
+        return {}
     try:
         with open(config_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
-        return config.get('api_key')
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except (json.JSONDecodeError, OSError):
-        return None
+        return {}
 
-def save_api_key_to_config(api_key: str) -> Path:
-    """将 API Key 持久化到本地配置文件"""
+def _save_config(config: dict) -> Path:
+    """将配置字典写入本地配置文件"""
     config_dir = _get_config_dir()
     config_dir.mkdir(parents=True, exist_ok=True)
     config_path = config_dir / CONFIG_FILE_NAME
-    config = {
-        'api_key': api_key,
-        'configured_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-        'note': '由 douyin-obsidian skill 配置生成'
-    }
     with open(config_path, 'w', encoding='utf-8') as f:
         json.dump(config, f, indent=2, ensure_ascii=False)
     return config_path
+
+def load_persisted_api_key() -> Optional[str]:
+    """从本地配置文件读取持久化的 API Key"""
+    return _load_config().get('api_key')
+
+def save_api_key_to_config(api_key: str) -> Path:
+    """将 API Key 持久化到本地配置文件（合并写入，保留其他配置项）"""
+    config = _load_config()
+    config['api_key'] = api_key
+    config['configured_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    config['note'] = '由 douyin-obsidian skill 配置生成'
+    return _save_config(config)
+
+def load_intermediate_config() -> Optional[dict]:
+    """从本地配置文件读取中间产物保存偏好"""
+    intermediate = _load_config().get('intermediate')
+    return intermediate if isinstance(intermediate, dict) else None
+
+def save_intermediate_config(
+    keep_video: bool,
+    keep_images: bool,
+    keep_transcript: bool,
+    save_dir: str = "",
+) -> Path:
+    """将中间产物保存偏好持久化到本地配置文件（合并写入，保留 API Key 等字段）"""
+    normalized_dir = (save_dir or "").strip()
+    if (keep_video or keep_images or keep_transcript) and not normalized_dir:
+        raise ValueError("选择保留至少一项中间产物时，必须指定 --save-dir 保存目录")
+    config = _load_config()
+    config["intermediate"] = {
+        "keep_video": bool(keep_video),
+        "keep_images": bool(keep_images),
+        "keep_transcript": bool(keep_transcript),
+        "save_dir": normalized_dir,
+        "configured_at": datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+    }
+    return _save_config(config)
 
 # ─── 抖音解析核心 ───────────────────────────────────────────
 
@@ -513,15 +545,54 @@ def main():
 
   # 视频帖子提取文案并同时保存视频
   python douyin_downloader.py --link "抖音分享链接" --action extract --output ./output --save-video
+
+  # 查看当前中间产物保存偏好（不包含 API Key）
+  python douyin_downloader.py --show-intermediate
+
+  # 配置中间产物保存偏好（视频/图片/原始文字稿可选，临时音频固定删除）
+  python douyin_downloader.py --setup-intermediate --keep-video --keep-images --keep-transcript --save-dir "D:\\DouyinArchive"
         """,
     )
-    parser.add_argument("--link", "-l", required=True, help="抖音分享链接或包含链接的文本")
+    parser.add_argument("--link", "-l", help="抖音分享链接或包含链接的文本")
     parser.add_argument("--action", "-a", choices=["info", "extract"], default="extract", help="操作类型：info 仅查看信息，extract 提取内容")
     parser.add_argument("--output", "-o", default="./output", help="输出目录")
     parser.add_argument("--save-video", "-v", action="store_true", help="视频帖子提取文案时同时保存视频文件")
     parser.add_argument("--quiet", "-q", action="store_true", help="安静模式，减少输出")
+    parser.add_argument("--show-intermediate", action="store_true", help="查看当前中间产物保存偏好（不包含 API Key）")
+    parser.add_argument("--setup-intermediate", action="store_true", help="持久化中间产物保存偏好到本地配置")
+    parser.add_argument("--keep-video", action="store_true", help="保留原始视频 .mp4（搭配 --setup-intermediate 使用）")
+    parser.add_argument("--keep-images", action="store_true", help="保留图文原图（搭配 --setup-intermediate 使用）")
+    parser.add_argument("--keep-transcript", action="store_true", help="保留原始文字稿 transcript.md（搭配 --setup-intermediate 使用）")
+    parser.add_argument("--save-dir", default="", help="中间产物保存根目录（搭配 --setup-intermediate 使用）")
 
     args = parser.parse_args()
+
+    if args.show_intermediate:
+        cfg = load_intermediate_config()
+        if cfg is None:
+            print("NOT_CONFIGURED")
+        else:
+            print(json.dumps(cfg, ensure_ascii=False, indent=2))
+        return
+
+    if args.setup_intermediate:
+        try:
+            config_path = save_intermediate_config(
+                keep_video=args.keep_video,
+                keep_images=args.keep_images,
+                keep_transcript=args.keep_transcript,
+                save_dir=args.save_dir,
+            )
+        except ValueError as e:
+            print(f"错误: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(f"中间产物保存偏好已持久化到: {config_path}")
+        print(json.dumps(load_intermediate_config(), ensure_ascii=False, indent=2))
+        return
+
+    if not args.link:
+        parser.error("--link 是必需的（除非使用 --show-intermediate 或 --setup-intermediate）")
+
     show_progress = not args.quiet
 
     # 步骤 1：解析链接，自动识别类型
